@@ -1,0 +1,829 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Roundabouts in Switzerland</title>
+<style>
+  :root {
+    --paper: #f7f6f2;
+    --surface: #eeece6;
+    --surface-bi: #e7e3d9;
+    --ink: #161614;
+    --muted: #5e5c56;
+    --subtle: #96938b;
+    --rule: #d4d0c7;
+    --fr: #b54534;
+    --it: #b6842c;
+    --de: #35536b;
+    --rm: #8f8b82;
+  }
+
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+
+  body {
+    background: var(--paper);
+    color: var(--ink);
+    font-family: "Helvetica Neue", Helvetica, Arial, sans-serif;
+    font-size: 13px;
+    line-height: 1.45;
+    -webkit-font-smoothing: antialiased;
+    font-variant-numeric: tabular-nums;
+  }
+
+  .page {
+    max-width: 1180px;
+    margin: 0 auto;
+    padding: 20px 32px 22px;
+  }
+
+  header {
+    border-top: 1.5px solid var(--ink);
+    border-bottom: 1px solid var(--rule);
+    padding: 14px 0 12px;
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-end;
+    gap: 24px;
+    flex-wrap: wrap;
+  }
+
+  h1 {
+    font-size: 21px;
+    font-weight: 600;
+    letter-spacing: -0.02em;
+    line-height: 1.15;
+  }
+
+  .subtitle {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+
+  .legend {
+    display: flex;
+    align-items: center;
+    gap: 14px;
+    font-size: 11px;
+    color: var(--muted);
+    white-space: nowrap;
+  }
+
+  .legend span {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+  }
+
+  .swatch {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    display: inline-block;
+  }
+
+  .swatch-dash {
+    width: 16px;
+    height: 0;
+    border-top: 1.5px dashed var(--ink);
+    display: inline-block;
+  }
+
+  .controls {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 16px;
+    flex-wrap: wrap;
+    padding: 10px 0;
+    border-bottom: 1px solid var(--rule);
+    font-size: 11.5px;
+  }
+
+  .tabs {
+    display: flex;
+    gap: 18px;
+  }
+
+  .tab {
+    background: none;
+    border: none;
+    border-bottom: 1.5px solid transparent;
+    padding: 2px 0;
+    font: inherit;
+    color: var(--muted);
+    cursor: pointer;
+  }
+
+  .tab:hover { color: var(--ink); }
+  .tab.active {
+    color: var(--ink);
+    font-weight: 600;
+    border-bottom-color: var(--ink);
+  }
+
+  .toggles {
+    display: flex;
+    gap: 18px;
+    color: var(--muted);
+  }
+
+  .toggles label {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    user-select: none;
+  }
+
+  .toggles input {
+    appearance: none;
+    -webkit-appearance: none;
+    width: 11px;
+    height: 11px;
+    border: 1px solid var(--ink);
+    background: var(--paper);
+    cursor: pointer;
+    position: relative;
+    flex-shrink: 0;
+  }
+
+  .toggles input:checked::after {
+    content: "";
+    position: absolute;
+    inset: 2px;
+    background: var(--ink);
+  }
+
+  .grid {
+    display: grid;
+    grid-template-columns: minmax(0, 1.58fr) minmax(300px, 1fr);
+    gap: 0;
+    margin-top: 16px;
+  }
+
+  .col-left {
+    padding-right: 24px;
+    border-right: 1px solid var(--rule);
+  }
+
+  .col-right {
+    padding-left: 24px;
+  }
+
+  .sec-head {
+    display: flex;
+    justify-content: space-between;
+    align-items: baseline;
+    gap: 12px;
+    margin-bottom: 4px;
+  }
+
+  h2 {
+    font-size: 10px;
+    font-weight: 700;
+    letter-spacing: 0.08em;
+    text-transform: uppercase;
+    color: var(--ink);
+  }
+
+  .readout {
+    font-size: 11px;
+    color: var(--muted);
+    min-height: 16px;
+    text-align: right;
+  }
+
+  .readout strong {
+    color: var(--ink);
+    font-weight: 600;
+  }
+
+  .map-wrap {
+    width: 100%;
+    position: relative;
+  }
+
+  #map-svg {
+    width: 100%;
+    height: auto;
+    display: block;
+  }
+
+  .canton-poly {
+    cursor: pointer;
+    transition: fill 120ms ease;
+  }
+
+  .canton-poly.highlighted {
+    stroke: var(--ink) !important;
+    stroke-width: 1.5 !important;
+  }
+
+  .choro-scale {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    font-size: 10px;
+    color: var(--muted);
+    margin-top: 2px;
+    min-height: 16px;
+  }
+
+  .scale-bar {
+    display: inline-flex;
+    height: 6px;
+    width: 130px;
+    border: 0.5px solid #bbb7ad;
+  }
+
+  .scale-bar i { flex: 1; display: block; }
+
+  .table-block {
+    margin-top: 14px;
+    padding-top: 12px;
+    border-top: 1px solid var(--rule);
+  }
+
+  table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 8px;
+    font-size: 11px;
+  }
+
+  th {
+    text-align: right;
+    font-weight: 600;
+    font-size: 10px;
+    color: var(--muted);
+    padding: 0 0 5px;
+    border-bottom: 1px solid var(--ink);
+  }
+
+  th:first-child, td:first-child { text-align: left; }
+
+  td {
+    text-align: right;
+    padding: 5px 0;
+    border-bottom: 1px solid var(--rule);
+  }
+
+  tr:last-child td { border-bottom: none; }
+
+  .lang-cell {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    font-weight: 500;
+  }
+
+  .chart-block + .chart-block {
+    margin-top: 16px;
+    padding-top: 14px;
+    border-top: 1px solid var(--rule);
+  }
+
+  .chart-note {
+    font-size: 11px;
+    color: var(--muted);
+    margin-bottom: 6px;
+  }
+
+  .rank-list {
+    margin-top: 6px;
+  }
+
+  .rank-row {
+    display: grid;
+    grid-template-columns: 104px 1fr 38px;
+    align-items: center;
+    gap: 8px;
+    height: 15.5px;
+    cursor: pointer;
+    font-size: 10.5px;
+  }
+
+  .rank-row:hover,
+  .rank-row.highlighted {
+    background: #ece9e0;
+  }
+
+  .rank-name {
+    text-align: right;
+    color: var(--muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+
+  .rank-row.emphasis .rank-name,
+  .rank-row:hover .rank-name,
+  .rank-row.highlighted .rank-name {
+    color: var(--ink);
+  }
+
+  .rank-code {
+    color: var(--subtle);
+    font-size: 9px;
+    margin-left: 3px;
+  }
+
+  .rank-track {
+    position: relative;
+    height: 100%;
+  }
+
+  .rank-stem {
+    position: absolute;
+    left: 0;
+    top: 50%;
+    height: 1px;
+    background: var(--rule);
+  }
+
+  .rank-dot {
+    position: absolute;
+    top: 50%;
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    transform: translate(-50%, -50%);
+  }
+
+  .rank-dot.bilingual {
+    background: var(--paper) !important;
+    border-width: 1.8px;
+    border-style: solid;
+    width: 8px;
+    height: 8px;
+  }
+
+  .rank-val {
+    text-align: right;
+    color: var(--ink);
+    font-size: 10px;
+  }
+
+  .rank-foot {
+    margin-top: 8px;
+    font-size: 10px;
+    color: var(--muted);
+    display: flex;
+    align-items: center;
+    gap: 6px;
+  }
+
+  .ring-swatch {
+    width: 7px;
+    height: 7px;
+    border-radius: 50%;
+    border: 1.5px solid var(--ink);
+    display: inline-block;
+  }
+
+  footer {
+    margin-top: 18px;
+    padding-top: 10px;
+    border-top: 1px solid var(--rule);
+    display: flex;
+    justify-content: space-between;
+    gap: 16px;
+    flex-wrap: wrap;
+    font-size: 10.5px;
+    color: var(--muted);
+  }
+
+  @media (max-width: 900px) {
+    .page { padding: 18px 16px 28px; }
+    .grid { grid-template-columns: 1fr; }
+    .col-left { padding-right: 0; border-right: none; padding-bottom: 18px; border-bottom: 1px solid var(--rule); }
+    .col-right { padding-left: 0; padding-top: 16px; }
+  }
+</style>
+</head>
+<body>
+<div class="page">
+  <header>
+    <div>
+      <h1>Roundabouts in Switzerland: Cantonal Border vs Language Border</h1>
+      <p class="subtitle" id="sub-summary">3,686 physical roundabouts from OpenStreetMap, matched to 2,172 BFS municipalities.</p>
+    </div>
+    <div class="legend">
+      <span><i class="swatch" style="background:var(--fr)"></i>French</span>
+      <span><i class="swatch" style="background:var(--it)"></i>Italian</span>
+      <span><i class="swatch" style="background:var(--de)"></i>German</span>
+      <span><i class="swatch" style="background:var(--rm)"></i>Romansh</span>
+      <span><i class="swatch-dash"></i>Röstigraben</span>
+    </div>
+  </header>
+
+  <div class="controls">
+    <div class="tabs" role="tablist">
+      <button class="tab active" data-mode="points">Points by language</button>
+      <button class="tab" data-mode="per100k">Cantons per 100k residents</button>
+      <button class="tab" data-mode="per100km2">Cantons per 100 km²</button>
+    </div>
+    <div class="toggles">
+      <label><input type="checkbox" id="chk-border" checked> Language border</label>
+      <label><input type="checkbox" id="chk-mini" checked> Include mini-roundabouts</label>
+    </div>
+  </div>
+
+  <main class="grid">
+    <section class="col-left">
+      <div class="sec-head">
+        <h2 id="map-title">A. Physical Roundabouts by Municipal Language</h2>
+        <div class="readout" id="readout">Hover or click any canton to inspect</div>
+      </div>
+      <div class="map-wrap">
+        <svg id="map-svg" viewBox="0 0 740 470" aria-label="Map of Swiss roundabouts"></svg>
+      </div>
+      <div class="choro-scale" id="choro-scale"></div>
+
+      <div class="table-block">
+        <h2>C. Official BFS Language Regions &amp; Urbanization</h2>
+        <table>
+          <thead>
+            <tr>
+              <th>Region</th>
+              <th>Munis</th>
+              <th>Count</th>
+              <th>Per 100k</th>
+              <th>Urban /100k</th>
+              <th>Interm. /100k</th>
+              <th>Rural /100k</th>
+              <th>/100 km²</th>
+            </tr>
+          </thead>
+          <tbody id="lang-tbody"></tbody>
+        </table>
+      </div>
+    </section>
+
+    <aside class="col-right">
+      <div class="chart-block">
+        <h2>B. Bilingual Cantons (Same Road Office)</h2>
+        <p class="chart-note">Per 100k residents across internal language borders</p>
+        <svg id="bi-svg" viewBox="0 0 380 156" style="width:100%;height:auto;display:block"></svg>
+      </div>
+
+      <div class="chart-block">
+        <div class="sec-head">
+          <h2 id="rank-title">D. All 26 Cantons Ranked (Per 100k)</h2>
+        </div>
+        <div class="rank-list" id="rank-list"></div>
+        <div class="rank-foot">
+          <i class="ring-swatch"></i>
+          <span>Multilingual canton (FR, VS, BE, GR)</span>
+        </div>
+      </div>
+    </aside>
+  </main>
+
+  <footer>
+    <span>Sources: OpenStreetMap (Overpass API, 2026-12-11; ways merged via shared nodes), BFS (2021 commune geometries, SPRGEB2016, STALAN2012), Wikidata populations.</span>
+    <span>ETH Fall 2026 · Mini Project</span>
+  </footer>
+</div>
+
+<script src="data/processed/dataset.js"></script>
+<script>
+(() => {
+  const DS = window.SWISS_ROUNDABOUTS;
+  const C = {
+    paper: "#f7f6f2",
+    surface: "#eeece6",
+    surfaceBi: "#e7e3d9",
+    ink: "#161614",
+    muted: "#5e5c56",
+    subtle: "#96938b",
+    rule: "#d4d0c7",
+    FR: "#b54534",
+    IT: "#b6842c",
+    DE: "#35536b",
+    RM: "#8f8b82",
+  };
+  const RAMP = ["#efede7", "#dbd6ca", "#beb6a5", "#8f8574", "#4f483e"];
+  const SHOW_LABELS = new Set([
+    "CH-JU","CH-NE","CH-VD","CH-GE","CH-FR","CH-VS",
+    "CH-BE","CH-ZH","CH-AG","CH-TG","CH-SG","CH-GR","CH-TI","CH-LU","CH-BS"
+  ]);
+
+  const cantonByCode = {};
+  DS.summary.cantons.forEach(c => { cantonByCode[c.code] = c; });
+
+  const state = {
+    mode: "points",       // points | per100k | per100km2
+    showBorder: true,
+    includeMini: true,
+    hovered: null,
+    pinned: null,
+  };
+
+  const NS = "http://www.w3.org/2000/svg";
+  function el(tag, attrs = {}, text = null) {
+    const node = document.createElementNS(NS, tag);
+    for (const [k, v] of Object.entries(attrs)) node.setAttribute(k, v);
+    if (text !== null) node.textContent = text;
+    return node;
+  }
+
+  function metricVal(c) {
+    if (state.mode === "per100km2") {
+      return state.includeMini ? c.per_100km2 : c.std_per_100km2;
+    }
+    return state.includeMini ? c.per_100k : c.std_per_100k;
+  }
+
+  function langVal(obj) {
+    return state.includeMini ? obj.per_100k : obj.std_per_100k;
+  }
+
+  function choroColor(val, breaks) {
+    for (let i = 0; i < breaks.length; i++) {
+      if (val <= breaks[i]) return RAMP[i];
+    }
+    return RAMP[RAMP.length - 1];
+  }
+
+  function updateReadout() {
+    const code = state.hovered || state.pinned;
+    const box = document.getElementById("readout");
+    if (!code || !cantonByCode[code]) {
+      box.textContent = "Hover or click any canton to inspect";
+      return;
+    }
+    const c = cantonByCode[code];
+    const count = state.includeMini ? c.total : c.std;
+    const p100k = state.includeMini ? c.per_100k : c.std_per_100k;
+    const pkm2 = state.includeMini ? c.per_100km2 : c.std_per_100km2;
+    const detail = state.includeMini ? ` (${c.std} std, ${c.mini} mini)` : " (standard only)";
+    box.innerHTML = `<strong>${c.name} (${c.lang})</strong> &middot; ${count}${detail} &middot; ${p100k.toFixed(1)} / 100k &middot; ${pkm2.toFixed(1)} / 100 km&sup2;`;
+  }
+
+  function syncHighlight() {
+    const active = state.hovered || state.pinned;
+    document.querySelectorAll(".canton-poly").forEach(p => {
+      p.classList.toggle("highlighted", p.dataset.code === active);
+    });
+    document.querySelectorAll(".rank-row").forEach(r => {
+      r.classList.toggle("highlighted", r.dataset.code === active);
+    });
+    updateReadout();
+  }
+
+  function renderMap() {
+    const svg = document.getElementById("map-svg");
+    svg.innerHTML = "";
+
+    const titleMap = {
+      points: "A. Physical Roundabouts by Municipal Language",
+      per100k: "A. Canton Density per 100,000 Residents",
+      per100km2: "A. Canton Areal Density per 100 km²",
+    };
+    document.getElementById("map-title").textContent = titleMap[state.mode];
+
+    const breaks = state.mode === "per100km2" ? [4, 8, 15, 25] : [25, 38, 52, 75];
+
+    // 1. Canton polygons
+    const gCantons = el("g");
+    for (const [iso, d] of Object.entries(DS.cantonPaths)) {
+      const code = iso.split("-")[1];
+      const c = cantonByCode[code];
+      let fill = (code === "FR" || code === "VS" || code === "BE") ? C.surfaceBi : C.surface;
+      let stroke = (code === "FR" || code === "VS" || code === "BE") ? "#b5b0a4" : "#c4c0b6";
+      let sw = (code === "FR" || code === "VS" || code === "BE") ? 0.95 : 0.65;
+      if (state.mode !== "points") {
+        fill = choroColor(metricVal(c), breaks);
+        stroke = C.paper;
+        sw = 0.95;
+      }
+      const path = el("path", {
+        d, fill, stroke, "stroke-width": sw, "stroke-linejoin": "round",
+        class: "canton-poly", "data-code": code
+      });
+      path.addEventListener("mouseenter", () => { state.hovered = code; syncHighlight(); });
+      path.addEventListener("mouseleave", () => { state.hovered = null; syncHighlight(); });
+      path.addEventListener("click", () => {
+        state.pinned = (state.pinned === code) ? null : code;
+        syncHighlight();
+      });
+      gCantons.appendChild(path);
+    }
+    svg.appendChild(gCantons);
+
+    // 2. Lakes
+    svg.appendChild(el("path", {
+      d: DS.lakePath, fill: C.paper, stroke: "#ccc8be", "stroke-width": 0.6, "pointer-events": "none"
+    }));
+
+    // 3. Roundabout points (only in points mode)
+    if (state.mode === "points") {
+      const gPts = el("g", { "pointer-events": "none" });
+      for (const [x, y, lang, isMini] of DS.points) {
+        if (isMini && !state.includeMini) continue;
+        gPts.appendChild(el("circle", {
+          cx: x, cy: y,
+          r: isMini ? 1.2 : 1.5,
+          fill: C[lang] || C.RM,
+          "fill-opacity": isMini ? 0.62 : 0.80,
+        }));
+      }
+      svg.appendChild(gPts);
+    }
+
+    // 4. Exact Röstigraben border
+    if (state.showBorder) {
+      svg.appendChild(el("path", {
+        d: DS.rostiPath, fill: "none", stroke: C.ink, "stroke-width": 1.5,
+        "stroke-dasharray": "4,2.8", "stroke-linecap": "round", "pointer-events": "none"
+      }));
+    }
+
+    // 5. Canton two-letter codes
+    const gLbls = el("g", { "pointer-events": "none" });
+    for (const [iso, [lx, ly]] of Object.entries(DS.cantonLabels)) {
+      if (state.mode === "points" && !SHOW_LABELS.has(iso)) continue;
+      const code = iso.split("-")[1];
+      const darkBg = state.mode !== "points" && choroColor(metricVal(cantonByCode[code]), breaks) === RAMP[4];
+      gLbls.appendChild(el("text", {
+        x: lx, y: ly, "text-anchor": "middle",
+        "font-size": 8.5, "font-weight": 600, "letter-spacing": "0.03em",
+        fill: darkBg ? C.paper : "#3e3c37",
+        "paint-order": "stroke", stroke: darkBg ? "none" : C.paper, "stroke-width": 2.4, "stroke-linejoin": "round",
+      }, code));
+    }
+    svg.appendChild(gLbls);
+
+    // 6. Scale strip when in choropleth mode
+    const scaleBox = document.getElementById("choro-scale");
+    if (state.mode === "points") {
+      const count = state.includeMini ? DS.summary.meta.total_roundabouts : DS.summary.meta.standard_roundabouts;
+      scaleBox.textContent = `${count.toLocaleString()} physical roundabouts shown · bilingual cantons (BE, FR, VS) tinted slightly warmer`;
+    } else {
+      const unit = state.mode === "per100km2" ? "per 100 km²" : "per 100k residents";
+      scaleBox.innerHTML = `<span>0</span><span class="scale-bar">${RAMP.map(c => `<i style="background:${c}"></i>`).join("")}</span><span>${breaks[breaks.length - 1]}+ ${unit}</span>`;
+    }
+  }
+
+  function renderBilingual() {
+    const svg = document.getElementById("bi-svg");
+    svg.innerHTML = "";
+    const bx0 = 64, bw = 278, maxV = 140;
+    const xPos = v => bx0 + (v / maxV) * bw;
+    const topY = 26, botY = 136;
+
+    for (const t of [0, 40, 80, 120]) {
+      const x = xPos(t);
+      svg.appendChild(el("line", { x1: x, y1: topY - 6, x2: x, y2: botY, stroke: C.rule, "stroke-width": 0.6 }));
+      svg.appendChild(el("text", { x, y: botY + 13, "text-anchor": "middle", "font-size": 8.5, fill: C.subtle }, String(t)));
+    }
+
+    const deAvg = langVal(DS.summary.by_lang.DE);
+    const frAvg = langVal(DS.summary.by_lang.FR);
+    for (const [v, col, lbl] of [[deAvg, C.DE, `DE ${deAvg.toFixed(1)}`], [frAvg, C.FR, `FR ${frAvg.toFixed(1)}`]]) {
+      const x = xPos(v);
+      svg.appendChild(el("line", {
+        x1: x, y1: topY - 8, x2: x, y2: botY,
+        stroke: col, "stroke-width": 0.9, "stroke-dasharray": "2,2", "stroke-opacity": 0.7
+      }));
+      svg.appendChild(el("text", { x, y: topY - 11, "text-anchor": "middle", "font-size": 8.5, "font-weight": 600, fill: col }, lbl));
+    }
+
+    DS.summary.bilingual_cantons.forEach((bp, i) => {
+      const y = topY + 12 + i * 26;
+      const vDe = langVal(bp.DE);
+      const vFr = langVal(bp.FR);
+      const xDe = xPos(vDe), xFr = xPos(vFr);
+      svg.appendChild(el("text", { x: bx0 - 8, y: y + 3.5, "text-anchor": "end", "font-size": 10, "font-weight": 500, fill: C.ink }, bp.canton));
+      svg.appendChild(el("line", { x1: Math.min(xDe, xFr), y1: y, x2: Math.max(xDe, xFr), y2: y, stroke: C.ink, "stroke-width": 1.4 }));
+      svg.appendChild(el("circle", { cx: xDe, cy: y, r: 4, fill: C.DE }));
+      svg.appendChild(el("circle", { cx: xFr, cy: y, r: 4, fill: C.FR }));
+
+      const halo = { "paint-order": "stroke", stroke: C.paper, "stroke-width": 3, "stroke-linejoin": "round", "font-size": 9.5 };
+      if (xDe <= xFr) {
+        svg.appendChild(el("text", { ...halo, x: xDe - 7, y: y + 3.5, "text-anchor": "end", fill: C.DE }, vDe.toFixed(1)));
+        svg.appendChild(el("text", { ...halo, x: xFr + 7, y: y + 3.5, "text-anchor": "start", fill: C.FR }, vFr.toFixed(1)));
+      } else {
+        svg.appendChild(el("text", { ...halo, x: xFr - 7, y: y + 3.5, "text-anchor": "end", fill: C.FR }, vFr.toFixed(1)));
+        svg.appendChild(el("text", { ...halo, x: xDe + 7, y: y + 3.5, "text-anchor": "start", fill: C.DE }, vDe.toFixed(1)));
+      }
+    });
+
+    // Reference row: Jura
+    const jura = cantonByCode.JU;
+    const jVal = state.includeMini ? jura.per_100k : jura.std_per_100k;
+    const jy = topY + 12 + 3 * 26 + 8;
+    svg.appendChild(el("line", { x1: 0, y1: jy - 14, x2: 380, y2: jy - 14, stroke: C.rule, "stroke-width": 0.6, "stroke-dasharray": "2,2" }));
+    svg.appendChild(el("text", { x: bx0 - 8, y: jy + 3.5, "text-anchor": "end", "font-size": 10, "font-weight": 500, fill: C.ink }, "Jura (ref.)"));
+    svg.appendChild(el("line", { x1: xPos(0), y1: jy, x2: xPos(jVal), y2: jy, stroke: C.rule, "stroke-width": 1 }));
+    svg.appendChild(el("circle", { cx: xPos(jVal), cy: jy, r: 4, fill: C.FR }));
+    svg.appendChild(el("text", { x: xPos(jVal) + 7, y: jy + 3.5, "font-size": 9.5, "font-weight": 600, fill: C.ink }, jVal.toFixed(1)));
+  }
+
+  function renderRank() {
+    const title = state.mode === "per100km2"
+      ? "D. All 26 Cantons Ranked (Per 100 km²)"
+      : "D. All 26 Cantons Ranked (Per 100k Residents)";
+    document.getElementById("rank-title").textContent = title;
+
+    const list = document.getElementById("rank-list");
+    list.innerHTML = "";
+    const sorted = [...DS.summary.cantons].sort((a, b) => metricVal(b) - metricVal(a));
+    const maxV = Math.max(...sorted.map(metricVal), 1);
+
+    sorted.forEach((c, idx) => {
+      const val = metricVal(c);
+      const pct = (val / (maxV * 1.04)) * 100;
+      const col = C[c.primary_lang] || C.DE;
+
+      const row = document.createElement("div");
+      row.className = "rank-row" + (c.bilingual || idx < 6 || ["GE","ZH","BS"].includes(c.code) ? " emphasis" : "");
+      row.dataset.code = c.code;
+      row.innerHTML = `
+        <div class="rank-name">${c.name}<span class="rank-code">${c.code}</span></div>
+        <div class="rank-track">
+          <div class="rank-stem" style="width:${pct.toFixed(2)}%"></div>
+          <div class="rank-dot${c.bilingual ? " bilingual" : ""}" style="left:${pct.toFixed(2)}%;${c.bilingual ? `border-color:${col}` : `background:${col}`}"></div>
+        </div>
+        <div class="rank-val">${val.toFixed(1)}</div>
+      `;
+      row.addEventListener("mouseenter", () => { state.hovered = c.code; syncHighlight(); });
+      row.addEventListener("mouseleave", () => { state.hovered = null; syncHighlight(); });
+      row.addEventListener("click", () => {
+        state.pinned = (state.pinned === c.code) ? null : c.code;
+        syncHighlight();
+      });
+      list.appendChild(row);
+    });
+  }
+
+  function renderTable() {
+    const tbody = document.getElementById("lang-tbody");
+    tbody.innerHTML = "";
+    const names = { FR: "French", IT: "Italian", DE: "German", RM: "Romansh" };
+    const u = DS.summary.by_urban_lang;
+    for (const code of ["FR", "IT", "DE", "RM"]) {
+      const r = DS.summary.by_lang[code];
+      const cnt = state.includeMini ? r.total : r.std;
+      const p100k = state.includeMini ? r.per_100k : r.std_per_100k;
+      const areaR = r.area_km2 ? (cnt / r.area_km2 * 100) : 0;
+      const getU = tier => {
+        const obj = u[`${tier}|${code}`];
+        if (!obj) return "n/a";
+        return (state.includeMini ? obj.per_100k : obj.std_per_100k).toFixed(1);
+      };
+      const tr = document.createElement("tr");
+      tr.innerHTML = `
+        <td><span class="lang-cell"><i class="swatch" style="background:${C[code]}"></i>${names[code]}</span></td>
+        <td>${r.munis.toLocaleString()}</td>
+        <td>${cnt.toLocaleString()}</td>
+        <td style="font-weight:600">${p100k.toFixed(1)}</td>
+        <td>${code === "RM" ? "n/a" : getU("Urban")}</td>
+        <td>${getU("Intermediate")}</td>
+        <td>${getU("Rural")}</td>
+        <td>${areaR.toFixed(1)}</td>
+      `;
+      tbody.appendChild(tr);
+    }
+  }
+
+  function renderAll() {
+    const meta = DS.summary.meta;
+    document.getElementById("sub-summary").textContent = state.includeMini
+      ? `${meta.total_roundabouts.toLocaleString()} physical roundabouts from OpenStreetMap (${meta.standard_roundabouts.toLocaleString()} standard + ${meta.mini_roundabouts} mini), matched to 2,172 BFS municipalities.`
+      : `${meta.standard_roundabouts.toLocaleString()} standard roundabouts from OpenStreetMap (mini-roundabouts excluded), matched to 2,172 BFS municipalities.`;
+    renderMap();
+    renderBilingual();
+    renderRank();
+    renderTable();
+    syncHighlight();
+  }
+
+  document.querySelectorAll(".tab").forEach(btn => {
+    btn.addEventListener("click", () => {
+      document.querySelectorAll(".tab").forEach(b => b.classList.remove("active"));
+      btn.classList.add("active");
+      state.mode = btn.dataset.mode;
+      renderAll();
+    });
+  });
+
+  document.getElementById("chk-border").addEventListener("change", e => {
+    state.showBorder = e.target.checked;
+    renderMap();
+    syncHighlight();
+  });
+
+  document.getElementById("chk-mini").addEventListener("change", e => {
+    state.includeMini = e.target.checked;
+    renderAll();
+  });
+
+  renderAll();
+})();
+</script>
+</body>
+</html>
