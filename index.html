@@ -586,7 +586,7 @@
   </footer>
 </div>
 
-<script src="data/processed/dataset.js"></script>
+<script src="data/processed/dataset.js?v=20261212-road"></script>
 <script>
 (() => {
   const DS = window.SWISS_ROUNDABOUTS;
@@ -673,6 +673,7 @@
   }
 
   function fillFor(val) {
+    if (!Number.isFinite(val)) return RAMP[0];
     const breaks = BREAKS[state.metric];
     for (let i = 0; i < breaks.length; i++) {
       if (val < breaks[i]) return RAMP[i];
