@@ -71,6 +71,7 @@ CANTON_LABEL_POS = {
 # Warm mineral sequential choropleth ramp (perceptually ordered luminance)
 CHORO_RAMP = ["#edeae2", "#e2cfba", "#d5a382", "#bf6e4f", "#963928", "#571b13"]
 CHORO_BREAKS_100K = [20, 40, 60, 85, 115]
+CHORO_BREAKS_ROAD = [1.5, 3.0, 5.0, 7.5, 11.0]
 
 # Tonal block & pigment palette (zero line dividers)
 PALETTE = {
@@ -189,6 +190,13 @@ def fetch_raw():
         except ValueError:
             pass
     (RAW_DIR / "wikidata_municipalities.json").write_text(json.dumps(wmap))
+
+    # 6. Official BFS 2021 municipal road lengths (excluding motorways/Nationalstrassen, km)
+    req = urllib.request.Request(
+        "https://dam-api.bfs.admin.ch/hub/api/dam/assets/18864148/master", headers=headers
+    )
+    with urllib.request.urlopen(req, timeout=25) as r:
+        (RAW_DIR / "bfs_road_length_2021.csv").write_bytes(r.read())
 
 
 def decode_topo(topo):
@@ -389,6 +397,13 @@ def run():
     canton_meta = json.loads((RAW_DIR / "wikidata_cantons.json").read_text())
     wd_muni_raw = json.loads((RAW_DIR / "wikidata_municipalities.json").read_text())
 
+    # Official BFS 2021 non-motorway road lengths per municipality (km)
+    muni_road_km = {}
+    with (RAW_DIR / "bfs_road_length_2021.csv").open(encoding="utf-8-sig") as f:
+        for r in csv.DictReader(f, delimiter=";"):
+            if r["GEO_COMM"].isdigit():
+                muni_road_km[int(r["GEO_COMM"])] = float(r["VALUE"])
+
     # Remap Moutier (BFS 700 in 2021 polygons -> BFS 6831 after 2026 transfer to Jura)
     wd_muni = {int(k): v for k, v in wd_muni_raw.items()}
     if 700 not in wd_muni and 6831 in wd_muni:
@@ -524,20 +539,25 @@ def run():
     # 7. District-level summaries (all 143 Swiss districts)
     dist_agg = defaultdict(
         lambda: {
-            "name": "", "canton_code": "", "pop": 0, "area": 0.0,
+            "name": "", "canton_code": "", "pop": 0, "area": 0.0, "road_km": 0.0,
             "std": 0, "mini": 0, "lang_pop": defaultdict(int),
         }
     )
+    canton_road_km = defaultdict(float)
     for mid, r in bfs_by_id.items():
         bdid = int(r["DistrictId"])
         tdid = bfs_to_topo_dist[bdid]
         w = wd_muni.get(mid, {"pop": 0, "area": 0.0})
+        rkm = muni_road_km.get(mid, 0.0)
         c = muni_counts[mid]
+        c_iso = BFS_CANTONS[int(r["CantonId"])]
+        canton_road_km[c_iso] += rkm
         d = dist_agg[tdid]
         d["name"] = clean_district_name(r["District"])
-        d["canton_code"] = BFS_CANTONS[int(r["CantonId"])].split("-")[1]
+        d["canton_code"] = c_iso.split("-")[1]
         d["pop"] += w["pop"]
         d["area"] += w["area"]
+        d["road_km"] += rkm
         d["std"] += c["std"]
         d["mini"] += c["mini"]
         d["lang_pop"][LANG_CODE[r["SPRGEB2016"]]] += max(w["pop"], 1)
@@ -547,6 +567,7 @@ def run():
         tot = d["std"] + d["mini"]
         pop = d["pop"]
         area = d["area"]
+        rkm = d["road_km"]
         maj_lang = max(d["lang_pop"].items(), key=lambda kv: kv[1])[0]
         district_rows.append({
             "id": str(tdid),
@@ -558,10 +579,13 @@ def run():
             "total": tot,
             "pop": pop,
             "area_km2": round(area, 1),
+            "road_km": round(rkm, 1),
             "per_100k": round(tot / pop * 100000, 1) if pop else 0.0,
             "std_per_100k": round(d["std"] / pop * 100000, 1) if pop else 0.0,
             "per_100km2": round(tot / area * 100, 1) if area else 0.0,
             "std_per_100km2": round(d["std"] / area * 100, 1) if area else 0.0,
+            "per_100km_road": round(tot / rkm * 100, 2) if rkm else 0.0,
+            "std_per_100km_road": round(d["std"] / rkm * 100, 2) if rkm else 0.0,
         })
 
     # 8. Canton summaries
@@ -571,6 +595,7 @@ def run():
         tot = c["std"] + c["mini"]
         pop = meta["pop"]
         area = meta["area_km2"]
+        rkm = canton_road_km[iso]
         lang_tag = CANTON_LANG.get(iso, "DE")
         canton_rows.append({
             "iso": iso,
@@ -584,16 +609,19 @@ def run():
             "total": tot,
             "pop": pop,
             "area_km2": round(area, 2),
+            "road_km": round(rkm, 1),
             "per_100k": round(tot / pop * 100000, 1),
             "std_per_100k": round(c["std"] / pop * 100000, 1),
             "per_100km2": round(tot / area * 100, 1),
             "std_per_100km2": round(c["std"] / area * 100, 1),
+            "per_100km_road": round(tot / rkm * 100, 2) if rkm else 0.0,
+            "std_per_100km_road": round(c["std"] / rkm * 100, 2) if rkm else 0.0,
         })
     canton_rows.sort(key=lambda r: r["per_100k"], reverse=True)
 
     # 9. Language, urbanization, mountain, and bilingual canton aggregates
     def aggregate_munis(key_fn):
-        agg = defaultdict(lambda: {"munis": 0, "std": 0, "mini": 0, "pop": 0, "area": 0.0})
+        agg = defaultdict(lambda: {"munis": 0, "std": 0, "mini": 0, "pop": 0, "area": 0.0, "road_km": 0.0})
         for mid, r in bfs_by_id.items():
             k = key_fn(r)
             if k is None:
@@ -605,11 +633,13 @@ def run():
             agg[k]["mini"] += c["mini"]
             agg[k]["pop"] += w["pop"]
             agg[k]["area"] += w["area"]
+            agg[k]["road_km"] += muni_road_km.get(mid, 0.0)
         out = {}
         for k, v in agg.items():
             tot = v["std"] + v["mini"]
             pop = v["pop"]
             area = v["area"]
+            rkm = v["road_km"]
             out[k] = {
                 "munis": v["munis"],
                 "std": v["std"],
@@ -617,9 +647,12 @@ def run():
                 "total": tot,
                 "pop": pop,
                 "area_km2": round(area, 1),
+                "road_km": round(rkm, 1),
                 "per_100k": round(tot / pop * 100000, 1) if pop else 0.0,
                 "std_per_100k": round(v["std"] / pop * 100000, 1) if pop else 0.0,
                 "per_100km2": round(tot / area * 100, 1) if area else 0.0,
+                "per_100km_road": round(tot / rkm * 100, 2) if rkm else 0.0,
+                "std_per_100km_road": round(v["std"] / rkm * 100, 2) if rkm else 0.0,
             }
         return out
 
@@ -644,9 +677,10 @@ def run():
             "standard_roundabouts": n_std,
             "mini_roundabouts": n_mini,
             "total_roundabouts": len(physical),
+            "total_road_km": round(sum(muni_road_km.get(mid, 0.0) for mid in bfs_by_id), 1),
             "districts": len(district_rows),
             "rostigraben_arcs": len(rosti_arc_ids),
-            "note": "Moutier (2021 BFS 700, pop 7,378) included in Bern French side to match 2021 geometries.",
+            "note": "Road lengths from BFS STL 2021 (cantonal + municipal/other roads >=2.8m, excluding motorways; 2,172/2,172 municipalities).",
         },
         "by_lang": by_lang,
         "by_urban_lang": by_urban_lang,
@@ -707,30 +741,60 @@ def run():
         "window.SWISS_ROUNDABOUTS = " + json.dumps(dataset_js, separators=(",", ":")) + ";\n"
     )
 
-    svg = build_static_svg(dataset_js)
-    svg_path = FIGURES_DIR / "figure.svg"
-    png_path = FIGURES_DIR / "figure.png"
-    svg_path.write_text(svg)
     rsvg = shutil.which("rsvg-convert")
-    if rsvg:
-        subprocess.run([rsvg, "-w", "2880", str(svg_path), "-o", str(png_path)], check=True)
+    for metric_mode, fname in [("per_100k", "figure"), ("per_100km_road", "figure_road_network")]:
+        svg = build_static_svg(dataset_js, metric=metric_mode)
+        svg_path = FIGURES_DIR / f"{fname}.svg"
+        png_path = FIGURES_DIR / f"{fname}.png"
+        svg_path.write_text(svg)
+        if rsvg:
+            subprocess.run([rsvg, "-w", "2880", str(svg_path), "-o", str(png_path)], check=True)
 
-    print(f"Done. {len(physical)} roundabouts across {len(district_rows)} districts and 26 cantons.")
+    print(f"Done. {len(physical)} roundabouts across {len(district_rows)} districts, 26 cantons, {summary['meta']['total_road_km']:,.1f} km road.")
 
 
-def build_static_svg(ds):
+def build_static_svg(ds, metric="per_100k"):
     """Build a minimal, zero-line-divider Swiss editorial poster using tonal blocks and typography."""
     W, H = 1440, 1020
     P = PALETTE
     s = ds["summary"]
     by_lang = s["by_lang"]
     u_lang = s["by_urban_lang"]
-    cantons = s["cantons"]
+    is_road = metric == "per_100km_road"
+    cantons = sorted(s["cantons"], key=lambda r: r[metric], reverse=True)
     bilingual = s["bilingual_cantons"]
     dist_by_id = {d["id"]: d for d in s["districts"]}
+    breaks = CHORO_BREAKS_ROAD if is_road else CHORO_BREAKS_100K
 
     M = 48  # outer margin
     G = 22  # clean white gutter between tonal blocks
+
+    if is_road:
+        title = "Swiss roundabouts per 100 km of road network"
+        deck1 = "Roundabouts per 100 km of non-motorway road across 143 Swiss districts (3,686 OSM junctions / 81,857 km official BFS STL roads)."
+        deck2 = "Normalizing by road length moves Geneva (#1, 12.3) and Ouest lausannois (20.6) to the top while preserving a 1.91× French-over-German gap."
+        map_sub = "143 BFS districts shaded by roundabouts per 100 km road · white strokes show cantons"
+        leg_unit = "Per 100 km road"
+        leg_labels = ["&lt; 1.5", "1.5–3", "3–5", "5–7.5", "7.5–11", "11+"]
+        dark_kicker = "NATIONAL AGGREGATE · PER 100 KM ROAD"
+        bi_max = 10.5
+        bar_max = 13.0
+        canton_kicker = "ALL 26 CANTONS · PER 100 KM ROAD NETWORK"
+        canton_sub = "Geneva (12.3) leads Switzerland at 3.1× Zurich (3.9) and 2.2× Basel-Stadt (5.7); rural Jura drops from #1 per capita to #8"
+        fmt = lambda v: f"{v:.1f}"
+    else:
+        title = "Cantonal borders govern Swiss roundabouts"
+        deck1 = "Roundabouts per 100,000 residents across 143 Swiss districts (3,686 physical junctions from OpenStreetMap). Density stays high across both"
+        deck2 = "sides of the language border inside Fribourg and Valais, while dropping sharply at the cantonal boundary of Bern."
+        map_sub = "143 BFS districts shaded by roundabouts per 100k residents · white strokes show cantons"
+        leg_unit = "Per 100k residents"
+        leg_labels = ["&lt; 20", "20–40", "40–60", "60–85", "85–115", "115+"]
+        dark_kicker = "NATIONAL AGGREGATE · PER 100K"
+        bi_max = 142.0
+        bar_max = 140.0
+        canton_kicker = "ALL 26 CANTONS · PER 100K RESIDENTS"
+        canton_sub = "Top 6 are majority French or Italian; dense tram cities (ZH 19.8, BS 12.0, GE 41.6) rank lower per capita"
+        fmt = lambda v: f"{v:.1f}"
 
     lines = [
         f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {W} {H}" width="{W}" height="{H}" fill="{P["ink"]}">',
@@ -741,9 +805,9 @@ def build_static_svg(ds):
         # Pure crisp white canvas
         f'<rect width="{W}" height="{H}" fill="{P["canvas"]}"/>',
         # ================= HEADER (Floating cleanly in open white space, ZERO rules) =================
-        f'<text x="{M}" y="68" font-size="34" font-weight="600" letter-spacing="-0.03em">Cantonal borders govern Swiss roundabouts</text>',
-        f'<text x="{M}" y="94" font-size="13.5" fill="{P["muted"]}">Roundabouts per 100,000 residents across 143 Swiss districts (3,686 physical junctions from OpenStreetMap). Density stays high across both</text>',
-        f'<text x="{M}" y="112" font-size="13.5" fill="{P["muted"]}">sides of the language border inside Fribourg and Valais, while dropping sharply at the cantonal boundary of Bern.</text>',
+        f'<text x="{M}" y="68" font-size="34" font-weight="600" letter-spacing="-0.03em">{title}</text>',
+        f'<text x="{M}" y="94" font-size="13.5" fill="{P["muted"]}">{deck1}</text>',
+        f'<text x="{M}" y="112" font-size="13.5" fill="{P["muted"]}">{deck2}</text>',
     ]
 
     # ================= TOP ROW: MAP SLAB (LEFT, 908px) + DARK ANCHOR & BILINGUAL BLOCKS (RIGHT, 414px) =================
@@ -752,49 +816,48 @@ def build_static_svg(ds):
     map_slab_x = M
     map_slab_w = 908
 
-    # Map tonal slab (zero border, zero shadow)
     lines.append(f'<rect x="{map_slab_x}" y="{row1_y}" width="{map_slab_w}" height="{row1_h}" fill="{P["slab"]}"/>')
     lines.append(
         f'<text x="{map_slab_x + 28}" y="{row1_y + 34}" font-size="11" font-weight="700" letter-spacing="0.08em" fill="{P["ink"]}">DISTRICT DENSITY MAP</text>'
     )
     lines.append(
-        f'<text x="{map_slab_x + 178}" y="{row1_y + 34}" font-size="11.5" fill="{P["muted"]}">143 BFS districts shaded by roundabouts per 100k residents · white strokes show cantons</text>'
+        f'<text x="{map_slab_x + 178}" y="{row1_y + 34}" font-size="11.5" fill="{P["muted"]}">{map_sub}</text>'
     )
 
-    # Map geometry inside slab (mapBox is 860x540 -> scale 0.98 cleanly inside 908x588)
     mx = map_slab_x + 28
     my = row1_y + 42
     mscale = 0.965
     lines.append(f'<g transform="translate({mx},{my}) scale({mscale:.4f})">')
 
-    # 1. All 143 districts shaded by per-100k density
+    # 1. All 143 districts shaded by active metric
     for tdid, dpath in ds["districtPaths"].items():
         dobj = dist_by_id[tdid]
-        fill = choro_color(dobj["per_100k"])
+        fill = choro_color(dobj[metric], breaks=breaks)
         lines.append(f'<path d="{dpath}" fill="{fill}" stroke="{P["slab"]}" stroke-width="0.45" stroke-linejoin="round"/>')
 
-    # 2. Canton boundaries in crisp white (makes cantonal jumps immediately visible)
+    # 2. Canton boundaries in crisp white
     for iso, cpath in ds["cantonPaths"].items():
         lines.append(f'<path d="{cpath}" fill="none" stroke="{P["canvas"]}" stroke-width="1.45" stroke-linejoin="round"/>')
 
     # 3. Lakes cut cleanly in pure white
     lines.append(f'<path d="{ds["lakePath"]}" fill="{P["canvas"]}" stroke="{P["slab"]}" stroke-width="0.5"/>')
 
-    # 4. Exact BFS Röstigraben (110 DE-FR shared municipal arcs)
+    # 4. Exact BFS Röstigraben
     lines.append(
         f'<path d="{ds["rostiPath"]}" fill="none" stroke="{P["ink"]}" stroke-width="2.1" stroke-dasharray="5.5,3.5" stroke-linecap="round"/>'
     )
 
-    # 5. Clean minimal canton codes (adaptive ink over dark vs light districts)
+    # 5. Clean minimal canton codes (contrast-aware based on actual fill)
     show_codes = [
         "CH-JU", "CH-NE", "CH-VD", "CH-GE", "CH-FR", "CH-VS",
         "CH-BE", "CH-ZH", "CH-AG", "CH-TG", "CH-SG", "CH-GR", "CH-TI", "CH-LU", "CH-BS",
     ]
-    dark_cantons = {"CH-JU", "CH-FR", "CH-VS", "CH-NE"}
+    canton_by_iso = {c["iso"]: c for c in cantons}
     for iso in show_codes:
         cx, cy = ds["cantonLabels"][iso]
         code = iso.split("-")[1]
-        is_dark = iso in dark_cantons
+        cfill = choro_color(canton_by_iso[iso][metric], breaks=breaks)
+        is_dark = cfill in CHORO_RAMP[3:]
         txt_fill = "#ffffff" if is_dark else "#2b2a27"
         halo = "rgba(22,22,20,0.45)" if is_dark else P["slab"]
         lines.append(
@@ -802,31 +865,33 @@ def build_static_svg(ds):
             f'letter-spacing="0.04em" fill="{txt_fill}" paint-order="stroke" stroke="{halo}" stroke-width="2.2" stroke-linejoin="round">{code}</text>'
         )
 
-    # Three crisp unboxed typographic callouts in open map corners (NO leader lines cluttering interior!)
-    # Top-left: Jura vs Bernese Jura
-    lines.append(f'<text x="16" y="42" font-size="11" font-weight="700" fill="{P["ink"]}">Porrentruy (JU) 161</text>')
-    lines.append(f'<text x="16" y="57" font-size="10.5" fill="{P["muted"]}">vs Jura bernois (BE) 39 / 100k</text>')
-
-    # Bottom-left: German Oberwallis & See (cleanly below GE with generous whitespace)
-    lines.append(f'<text x="16" y="484" font-size="11" font-weight="700" fill="{P["ink"]}">German districts inside FR &amp; VS</text>')
-    lines.append(f'<text x="16" y="499" font-size="10.5" fill="{P["muted"]}">Leuk 138 · See 115 · Visp 84 / 100k</text>')
-
-    # Bottom-right: Ticino
-    lines.append(f'<text x="610" y="484" font-size="11" font-weight="700" fill="{P["ink"]}">Ticino (Italian) 55.7 / 100k</text>')
-    lines.append(f'<text x="610" y="499" font-size="10.5" fill="{P["muted"]}">Mendrisio 107 · ranks #6 of 26 cantons</text>')
+    # Three crisp unboxed typographic callouts in open map corners
+    if is_road:
+        lines.append(f'<text x="16" y="42" font-size="11" font-weight="700" fill="{P["ink"]}">Jura 5.6 vs Jura bernois 1.9</text>')
+        lines.append(f'<text x="16" y="57" font-size="10.5" fill="{P["muted"]}">Canton border jump stays 2.9× per 100 km</text>')
+        lines.append(f'<text x="16" y="484" font-size="11" font-weight="700" fill="{P["ink"]}">Arc lémanique leads Switzerland</text>')
+        lines.append(f'<text x="16" y="499" font-size="10.5" fill="{P["muted"]}">Ouest lausannois 20.6 · Geneva 12.3 / 100 km</text>')
+        lines.append(f'<text x="610" y="484" font-size="11" font-weight="700" fill="{P["ink"]}">Southern Ticino: Mendrisio 12.6</text>')
+        lines.append(f'<text x="610" y="499" font-size="10.5" fill="{P["muted"]}">Canton Ticino 5.4 · Graubünden cools to 2.1</text>')
+    else:
+        lines.append(f'<text x="16" y="42" font-size="11" font-weight="700" fill="{P["ink"]}">Porrentruy (JU) 161</text>')
+        lines.append(f'<text x="16" y="57" font-size="10.5" fill="{P["muted"]}">vs Jura bernois (BE) 39 / 100k</text>')
+        lines.append(f'<text x="16" y="484" font-size="11" font-weight="700" fill="{P["ink"]}">German districts inside FR &amp; VS</text>')
+        lines.append(f'<text x="16" y="499" font-size="10.5" fill="{P["muted"]}">Leuk 138 · See 115 · Visp 84 / 100k</text>')
+        lines.append(f'<text x="610" y="484" font-size="11" font-weight="700" fill="{P["ink"]}">Ticino (Italian) 55.7 / 100k</text>')
+        lines.append(f'<text x="610" y="499" font-size="10.5" fill="{P["muted"]}">Mendrisio 107 · ranks #6 of 26 cantons</text>')
 
     lines.append("</g>")
 
-    # Compact density color ramp & Röstigraben key at bottom of Map Slab (zero borders)
+    # Compact density color ramp & Röstigraben key at bottom of Map Slab
     leg_y = row1_y + row1_h - 28
     leg_x = map_slab_x + 28
-    lines.append(f'<text x="{leg_x}" y="{leg_y + 1}" font-size="10" font-weight="600" fill="{P["muted"]}">Per 100k residents</text>')
+    lines.append(f'<text x="{leg_x}" y="{leg_y + 1}" font-size="10" font-weight="600" fill="{P["muted"]}">{leg_unit}</text>')
     sw_x = leg_x + 106
-    labels = ["&lt; 20", "20–40", "40–60", "60–85", "85–115", "115+"]
     for i, col in enumerate(CHORO_RAMP):
         lines.append(f'<rect x="{sw_x + i * 52}" y="{leg_y - 10}" width="50" height="8" fill="{col}"/>')
         lines.append(
-            f'<text x="{sw_x + i * 52 + 25}" y="{leg_y + 11}" text-anchor="middle" font-size="9" fill="{P["muted"]}" class="num">{labels[i]}</text>'
+            f'<text x="{sw_x + i * 52 + 25}" y="{leg_y + 11}" text-anchor="middle" font-size="9" fill="{P["muted"]}" class="num">{leg_labels[i]}</text>'
         )
     rx = sw_x + 6 * 52 + 26
     lines.append(
@@ -835,20 +900,19 @@ def build_static_svg(ds):
     lines.append(f'<text x="{rx + 34}" y="{leg_y - 2}" font-size="10" fill="{P["ink"]}" font-weight="500">Exact BFS Röstigraben (DE–FR border)</text>')
 
     # ================= RIGHT COLUMN OF ROW 1: DARK ANCHOR BLOCK + BILINGUAL BLOCK =================
-    r_x = map_slab_x + map_slab_w + G  # 978
-    r_w = W - M - r_x                  # 414
+    r_x = map_slab_x + map_slab_w + G
+    r_w = W - M - r_x
 
-    # Block 1B (Top-Right): Dark Charcoal Typographic Pull-Figure Block
     dark_h = 266
     lines.append(f'<rect x="{r_x}" y="{row1_y}" width="{r_w}" height="{dark_h}" fill="{P["dark"]}"/>')
     lines.append(
-        f'<text x="{r_x + 28}" y="{row1_y + 34}" font-size="10.5" font-weight="700" letter-spacing="0.08em" fill="{P["dark_muted"]}">NATIONAL AGGREGATE · PER 100K</text>'
+        f'<text x="{r_x + 28}" y="{row1_y + 34}" font-size="10.5" font-weight="700" letter-spacing="0.08em" fill="{P["dark_muted"]}">{dark_kicker}</text>'
     )
 
     pulls = [
-        ("67.4", "French", "626 munis · 1,451", P["FR"]),
-        ("55.5", "Italian", "126 munis · 202", P["IT"]),
-        ("32.8", "German", "1,403 munis · 2,014", P["DE_light"]),
+        (fmt(by_lang["FR"][metric]), "French", f"{by_lang['FR']['road_km']:,.0f} km · 1,451" if is_road else "626 munis · 1,451", P["FR"]),
+        (fmt(by_lang["IT"][metric]), "Italian", f"{by_lang['IT']['road_km']:,.0f} km · 202" if is_road else "126 munis · 202", P["IT"]),
+        (fmt(by_lang["DE"][metric]), "German", f"{by_lang['DE']['road_km']:,.0f} km · 2,014" if is_road else "1,403 munis · 2,014", P["DE_light"]),
     ]
     for i, (num, lname, sub, col) in enumerate(pulls):
         px = r_x + 28 + i * 124
@@ -858,16 +922,22 @@ def build_static_svg(ds):
         lines.append(f'<text x="{px}" y="{py + 19}" font-size="11.5" font-weight="600" fill="#f7f5f0">{lname}</text>')
         lines.append(f'<text x="{px}" y="{py + 34}" font-size="9.5" fill="{P["dark_muted"]}">{sub}</text>')
 
-    # Concise analytical prose inside dark block (playing with content & typography!)
-    lines.append(f'<text x="{r_x + 28}" y="{row1_y + 168}" font-size="12" fill="#e2dfd7">French municipalities average 2.05× the German rate</text>')
-    lines.append(f'<text x="{r_x + 28}" y="{row1_y + 186}" font-size="12" fill="#e2dfd7">across urban, intermediate, and rural tiers alike.</text>')
-    lines.append(f'<text x="{r_x + 28}" y="{row1_y + 212}" font-size="11.5" fill="{P["dark_muted"]}">Inside bilingual cantons under one road office, both</text>')
-    lines.append(f'<text x="{r_x + 28}" y="{row1_y + 229}" font-size="11.5" fill="{P["dark_muted"]}">language halves converge on cantonal engineering norms.</text>')
-    lines.append(f'<text x="{r_x + 28}" y="{row1_y + 246}" font-size="11.5" fill="{P["dark_muted"]}">Romansh municipalities (17): 12.7 per 100k (3 total).</text>')
+    if is_road:
+        lines.append(f'<text x="{r_x + 28}" y="{row1_y + 168}" font-size="12" fill="#e2dfd7">Controlling for road length keeps French roads at</text>')
+        lines.append(f'<text x="{r_x + 28}" y="{row1_y + 186}" font-size="12" fill="#e2dfd7">1.91× the German rate (2.11× inside urban areas).</text>')
+        lines.append(f'<text x="{r_x + 28}" y="{row1_y + 212}" font-size="11.5" fill="{P["dark_muted"]}">Urban Geneva jumps to #1 nationally, while rural alpine</text>')
+        lines.append(f'<text x="{r_x + 28}" y="{row1_y + 229}" font-size="11.5" fill="{P["dark_muted"]}">regions (Graubünden 2.1, Jura 5.6) drop sharply.</text>')
+        lines.append(f'<text x="{r_x + 28}" y="{row1_y + 246}" font-size="11.5" fill="{P["dark_muted"]}">Romansh municipalities (1,054 km): 0.3 per 100 km.</text>')
+    else:
+        lines.append(f'<text x="{r_x + 28}" y="{row1_y + 168}" font-size="12" fill="#e2dfd7">French municipalities average 2.05× the German rate</text>')
+        lines.append(f'<text x="{r_x + 28}" y="{row1_y + 186}" font-size="12" fill="#e2dfd7">across urban, intermediate, and rural tiers alike.</text>')
+        lines.append(f'<text x="{r_x + 28}" y="{row1_y + 212}" font-size="11.5" fill="{P["dark_muted"]}">Inside bilingual cantons under one road office, both</text>')
+        lines.append(f'<text x="{r_x + 28}" y="{row1_y + 229}" font-size="11.5" fill="{P["dark_muted"]}">language halves converge on cantonal engineering norms.</text>')
+        lines.append(f'<text x="{r_x + 28}" y="{row1_y + 246}" font-size="11.5" fill="{P["dark_muted"]}">Romansh municipalities (17): 12.7 per 100k (3 total).</text>')
 
-    # Block 1C (Bottom-Right): Bilingual Cantons Natural Experiment (warm stone block, ZERO gridlines!)
+    # Block 1C (Bottom-Right): Bilingual Cantons Natural Experiment
     bi_y = row1_y + dark_h + G
-    bi_h = row1_h - dark_h - G  # 300px
+    bi_h = row1_h - dark_h - G
     lines.append(f'<rect x="{r_x}" y="{bi_y}" width="{r_w}" height="{bi_h}" fill="{P["slab"]}"/>')
     lines.append(
         f'<text x="{r_x + 28}" y="{bi_y + 34}" font-size="10.5" font-weight="700" letter-spacing="0.08em" fill="{P["ink"]}">BILINGUAL CANTONS · NATURAL EXPERIMENT</text>'
@@ -878,95 +948,89 @@ def build_static_svg(ds):
 
     bx0 = r_x + 96
     bw = r_w - 134
-    max_v = 142.0
 
     def bx(v):
-        return bx0 + (v / max_v) * bw
+        return bx0 + (v / bi_max) * bw
 
-    # Quiet tonal reference band spanning national DE avg (32.8) to FR avg (67.4) — NO gridlines!
     band_top = bi_y + 82
     band_bot = bi_y + 256
-    de_avg = by_lang["DE"]["per_100k"]
-    fr_avg = by_lang["FR"]["per_100k"]
+    de_avg = by_lang["DE"][metric]
+    fr_avg = by_lang["FR"][metric]
     lines.append(
         f'<rect x="{bx(de_avg):.1f}" y="{band_top}" width="{bx(fr_avg) - bx(de_avg):.1f}" height="{band_bot - band_top}" fill="{P["slab_alt"]}"/>'
     )
-    lines.append(f'<text x="{bx(de_avg):.1f}" y="{band_top - 7}" text-anchor="middle" font-size="9" font-weight="600" fill="{P["DE"]}">DE {de_avg:.1f}</text>')
-    lines.append(f'<text x="{bx(fr_avg):.1f}" y="{band_top - 7}" text-anchor="middle" font-size="9" font-weight="600" fill="{P["FR"]}">FR {fr_avg:.1f}</text>')
+    lines.append(f'<text x="{bx(de_avg):.1f}" y="{band_top - 7}" text-anchor="middle" font-size="9" font-weight="600" fill="{P["DE"]}">DE {fmt(de_avg)}</text>')
+    lines.append(f'<text x="{bx(fr_avg):.1f}" y="{band_top - 7}" text-anchor="middle" font-size="9" font-weight="600" fill="{P["FR"]}">FR {fmt(fr_avg)}</text>')
 
     for i, bp in enumerate(bilingual):
         ry = band_top + 26 + i * 44
-        v_de = bp["DE"]["per_100k"]
-        v_fr = bp["FR"]["per_100k"]
+        v_de = bp["DE"][metric]
+        v_fr = bp["FR"][metric]
         x_de, x_fr = bx(v_de), bx(v_fr)
         lines.append(f'<text x="{bx0 - 12}" y="{ry + 4}" text-anchor="end" font-size="12" font-weight="600">{bp["canton"]}</text>')
         lines.append(f'<rect x="{min(x_de, x_fr):.1f}" y="{ry - 2}" width="{max(abs(x_fr - x_de), 1):.1f}" height="4" fill="{P["ink"]}"/>')
         lines.append(f'<circle cx="{x_de:.1f}" cy="{ry}" r="5.5" fill="{P["DE"]}"/>')
         lines.append(f'<circle cx="{x_fr:.1f}" cy="{ry}" r="5.5" fill="{P["FR"]}"/>')
         if x_de <= x_fr:
-            lines.append(f'<text x="{x_de - 10:.1f}" y="{ry + 4}" text-anchor="end" font-size="11" font-weight="600" fill="{P["DE"]}" class="num">{v_de:.1f}</text>')
-            lines.append(f'<text x="{x_fr + 10:.1f}" y="{ry + 4}" text-anchor="start" font-size="11" font-weight="600" fill="{P["FR"]}" class="num">{v_fr:.1f}</text>')
+            lines.append(f'<text x="{x_de - 10:.1f}" y="{ry + 4}" text-anchor="end" font-size="11" font-weight="600" fill="{P["DE"]}" class="num">{fmt(v_de)}</text>')
+            lines.append(f'<text x="{x_fr + 10:.1f}" y="{ry + 4}" text-anchor="start" font-size="11" font-weight="600" fill="{P["FR"]}" class="num">{fmt(v_fr)}</text>')
         else:
-            lines.append(f'<text x="{x_fr - 10:.1f}" y="{ry + 4}" text-anchor="end" font-size="11" font-weight="600" fill="{P["FR"]}" class="num">{v_fr:.1f}</text>')
-            lines.append(f'<text x="{x_de + 10:.1f}" y="{ry + 4}" text-anchor="start" font-size="11" font-weight="600" fill="{P["DE"]}" class="num">{v_de:.1f}</text>')
+            lines.append(f'<text x="{x_fr - 10:.1f}" y="{ry + 4}" text-anchor="end" font-size="11" font-weight="600" fill="{P["FR"]}" class="num">{fmt(v_fr)}</text>')
+            lines.append(f'<text x="{x_de + 10:.1f}" y="{ry + 4}" text-anchor="start" font-size="11" font-weight="600" fill="{P["DE"]}" class="num">{fmt(v_de)}</text>')
 
-    # Jura reference row cleanly separated by whitespace (no horizontal rule!)
+    # Adjacent Jura reference row
     jura = next(c for c in cantons if c["code"] == "JU")
     jy = band_top + 26 + 3 * 44 + 8
-    jx = bx(jura["per_100k"])
+    jx = bx(jura[metric])
     lines.append(f'<text x="{bx0 - 12}" y="{jy + 4}" text-anchor="end" font-size="11.5" fill="{P["muted"]}">Jura (adj.)</text>')
     lines.append(f'<rect x="{bx(0):.1f}" y="{jy - 1.5}" width="{jx - bx(0):.1f}" height="3" fill="#dbd6ca"/>')
     lines.append(f'<circle cx="{jx:.1f}" cy="{jy}" r="5.5" fill="{P["FR"]}"/>')
-    lines.append(f'<text x="{jx + 9:.1f}" y="{jy + 4}" text-anchor="start" font-size="11" font-weight="700" fill="{P["ink"]}" class="num">{jura["per_100k"]:.1f}</text>')
+    lines.append(f'<text x="{jx + 9:.1f}" y="{jy + 4}" text-anchor="start" font-size="11" font-weight="700" fill="{P["ink"]}" class="num">{fmt(jura[metric])}</text>')
 
-    # Minimal dot legend at bottom of bilingual block
     lines.append(f'<circle cx="{r_x + 32}" cy="{bi_y + bi_h - 18}" r="4" fill="{P["DE"]}"/>')
     lines.append(f'<text x="{r_x + 42}" y="{bi_y + bi_h - 14}" font-size="10" fill="{P["muted"]}">German municipalities</text>')
     lines.append(f'<circle cx="{r_x + 174}" cy="{bi_y + bi_h - 18}" r="4" fill="{P["FR"]}"/>')
     lines.append(f'<text x="{r_x + 184}" y="{bi_y + bi_h - 14}" font-size="10" fill="{P["muted"]}">French municipalities</text>')
 
     # ================= BOTTOM ROW: 26 CANTONS (2-COL OPEN WHITE) + URBANIZATION SLAB =================
-    row2_y = row1_y + row1_h + G  # 748
+    row2_y = row1_y + row1_h + G
     row2_h = 224
 
-    # Left: Open white block (All 26 cantons ranked in 2 clean columns, zero gridlines/rules)
     c2_x = M
-    c2_w = 908
     lines.append(
-        f'<text x="{c2_x}" y="{row2_y + 18}" font-size="10.5" font-weight="700" letter-spacing="0.08em" fill="{P["ink"]}">ALL 26 CANTONS · PER 100K RESIDENTS</text>'
+        f'<text x="{c2_x}" y="{row2_y + 18}" font-size="10.5" font-weight="700" letter-spacing="0.08em" fill="{P["ink"]}">{canton_kicker}</text>'
     )
     lines.append(
-        f'<text x="{c2_x + 250}" y="{row2_y + 18}" font-size="11" fill="{P["muted"]}">Top 6 are majority French or Italian; dense tram cities (ZH 19.8, BS 12.0, GE 41.6) rank lower per capita</text>'
+        f'<text x="{c2_x + (292 if is_road else 250)}" y="{row2_y + 18}" font-size="11" fill="{P["muted"]}">{canton_sub}</text>'
     )
 
     col_w = 436
-    bar_max = 140.0
     bar_span = 230.0
     for i, c in enumerate(cantons):
         col_i = 0 if i < 13 else 1
         row_i = i if i < 13 else i - 13
         ox = c2_x + col_i * (col_w + 36)
         ry = row2_y + 38 + row_i * 14.5
-        bw_c = (c["per_100k"] / bar_max) * bar_span
+        bw_c = (c[metric] / bar_max) * bar_span
         col = P.get(c["primary_lang"], P["DE"])
         lbl_col = P["ink"] if i < 6 or c["bilingual"] or c["code"] in ("GE", "ZH", "BS") else P["muted"]
         lines.append(
             f'<text x="{ox + 114}" y="{ry + 3.5}" text-anchor="end" font-size="10.5" fill="{lbl_col}">{c["name"]} <tspan fill="{P["subtle"]}" font-size="9">{c["code"]}</tspan></text>'
         )
-        # Clean tonal background track + flat pigment bar (zero lines!)
         lines.append(f'<rect x="{ox + 124}" y="{ry - 3.5}" width="{bar_span:.0f}" height="7" fill="#f3f1eb"/>')
         lines.append(f'<rect x="{ox + 124}" y="{ry - 3.5}" width="{bw_c:.1f}" height="7" fill="{col}"/>')
-        lines.append(f'<text x="{ox + 124 + bar_span + 10:.1f}" y="{ry + 3.5}" font-size="10" font-weight="600" class="num">{c["per_100k"]:.1f}</text>')
+        lines.append(f'<text x="{ox + 124 + bar_span + 10:.1f}" y="{ry + 3.5}" font-size="10" font-weight="600" class="num">{fmt(c[metric])}</text>')
 
-    # Right: Urbanization & Areal Density Slab (warm stone block, pure typography, zero rules!)
+    # Right: Urbanization & Cross-Metric Slab
     u_x = r_x
     u_w = r_w
     lines.append(f'<rect x="{u_x}" y="{row2_y}" width="{u_w}" height="{row2_h}" fill="{P["slab"]}"/>')
+    u_title = "URBANIZATION · PER 100 KM ROAD" if is_road else "URBANIZATION · PER 100K &amp; ROAD"
     lines.append(
-        f'<text x="{u_x + 28}" y="{row2_y + 32}" font-size="10.5" font-weight="700" letter-spacing="0.08em" fill="{P["ink"]}">URBANIZATION &amp; AREAL DENSITY</text>'
+        f'<text x="{u_x + 28}" y="{row2_y + 32}" font-size="10.5" font-weight="700" letter-spacing="0.08em" fill="{P["ink"]}">{u_title}</text>'
     )
 
-    u_cols = [("Urban", 174), ("Interm.", 244), ("Rural", 308), ("/100 km²", 386)]
+    u_cols = [("Urban", 174), ("Interm.", 244), ("Rural", 308), ("/100k" if is_road else "/100 km", 386)]
     hy = row2_y + 58
     for lbl, dx in u_cols:
         lines.append(f'<text x="{u_x + dx}" y="{hy}" text-anchor="end" font-size="9.5" font-weight="600" fill="{P["subtle"]}">{lbl}</text>')
@@ -974,25 +1038,34 @@ def build_static_svg(ds):
     for i, code in enumerate(["FR", "IT", "DE"]):
         ry = hy + 28 + i * 32
         row = by_lang[code]
-        uv = u_lang[f"Urban|{code}"]["per_100k"]
-        mv = u_lang[f"Intermediate|{code}"]["per_100k"]
-        rv = u_lang[f"Rural|{code}"]["per_100k"]
+        uv = u_lang[f"Urban|{code}"][metric]
+        mv = u_lang[f"Intermediate|{code}"][metric]
+        rv = u_lang[f"Rural|{code}"][metric]
+        alt_v = row["per_100k"] if is_road else row["per_100km_road"]
         lines.append(f'<rect x="{u_x + 28}" y="{ry - 10}" width="8" height="8" fill="{P[code]}"/>')
         lines.append(f'<text x="{u_x + 44}" y="{ry - 2}" font-size="12" font-weight="600">{LANG_NAME[code]}</text>')
-        for val, dx, fw in [(uv, 174, "600"), (mv, 244, "500"), (rv, 308, "500"), (row["per_100km2"], 386, "400")]:
+        for val, dx, fw in [(uv, 174, "600"), (mv, 244, "500"), (rv, 308, "500"), (alt_v, 386, "400")]:
             lines.append(f'<text x="{u_x + dx}" y="{ry - 2}" text-anchor="end" font-size="12" font-weight="{fw}" class="num">{val:.1f}</text>')
 
-    lines.append(
-        f'<text x="{u_x + 28}" y="{row2_y + row2_h - 32}" font-size="10.5" fill="{P["muted"]}">By land area, Geneva (77.2) and Basel-Stadt (65.0) lead</text>'
-    )
-    lines.append(
-        f'<text x="{u_x + 28}" y="{row2_y + row2_h - 17}" font-size="10.5" fill="{P["muted"]}">nationally; urban DE (25.7) nearly matches urban FR (27.9).</text>'
-    )
+    if is_road:
+        lines.append(
+            f'<text x="{u_x + 28}" y="{row2_y + row2_h - 32}" font-size="10.5" fill="{P["muted"]}">Within every urbanization tier, French roads carry ~2× as</text>'
+        )
+        lines.append(
+            f'<text x="{u_x + 28}" y="{row2_y + row2_h - 17}" font-size="10.5" fill="{P["muted"]}">many roundabouts per 100 km as German roads (13.5 vs 6.4 urban).</text>'
+        )
+    else:
+        lines.append(
+            f'<text x="{u_x + 28}" y="{row2_y + row2_h - 32}" font-size="10.5" fill="{P["muted"]}">Per 100 km of road (right column), French municipalities still</text>'
+        )
+        lines.append(
+            f'<text x="{u_x + 28}" y="{row2_y + row2_h - 17}" font-size="10.5" fill="{P["muted"]}">sit at 1.91× German ones (6.9 vs 3.6); Geneva rises to #1 (12.3).</text>'
+        )
 
-    # ================= QUIET FOOTER (Floating cleanly on white canvas, ZERO divider line) =================
+    # ================= QUIET FOOTER =================
     lines.append(
         f'<text x="{M}" y="{H - 18}" font-size="10" fill="{P["subtle"]}">'
-        'Sources: OpenStreetMap via Overpass API (2026-12-11; 5,335 ways merged into 3,404 physical junctions + 282 mini-roundabouts), BFS (2021 communes, SPRGEB2016, STALAN2012), Wikidata.'
+        'Sources: OpenStreetMap via Overpass API (2026-12-11; 3,404 standard + 282 mini), BFS (2021 communes, SPRGEB2016, STALAN2012, STL road length 81,857 km), Wikidata.'
         "</text>"
     )
     lines.append(

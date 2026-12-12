@@ -127,14 +127,14 @@
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 20px;
-    font-size: 11.5px;
+    gap: 14px;
+    font-size: 11px;
   }
 
   .ctrl-group {
     display: inline-flex;
     align-items: center;
-    gap: 10px;
+    gap: 9px;
   }
 
   .ctrl-btn {
@@ -517,6 +517,7 @@
           </div>
           <div class="ctrl-group" role="group" aria-label="Metric">
             <button class="ctrl-btn active" data-metric="per100k">Per 100k</button>
+            <button class="ctrl-btn" data-metric="per100km_road">Per 100 km road</button>
             <button class="ctrl-btn" data-metric="per100km2">Per 100 km²</button>
           </div>
           <div class="ctrl-group" role="group" aria-label="Layers">
@@ -545,7 +546,7 @@
         <div class="pulls" id="pulls"></div>
         <div class="dark-copy">
           <p id="ratio-line">French municipalities average 2.05× the German rate across urban, intermediate, and rural tiers alike.</p>
-          <p>Inside bilingual cantons under one road office, both language halves converge on cantonal engineering norms. Romansh municipalities (17): 12.7 per 100k.</p>
+          <p id="dark-subcopy">Inside bilingual cantons under one road office, both language halves converge on cantonal engineering norms. Romansh municipalities (17): 12.7 per 100k.</p>
         </div>
       </div>
 
@@ -573,14 +574,14 @@
     </section>
 
     <section class="slab">
-      <div class="kicker">Urbanization &amp; areal density</div>
+      <div class="kicker" id="u-kicker">Urbanization · per 100k &amp; road</div>
       <div class="u-matrix" id="u-matrix"></div>
-      <p class="u-foot">By land area, Geneva (77.2) and Basel-Stadt (65.0) lead Switzerland; urban German municipalities (25.7 per 100 km²) nearly match urban French ones (27.9).</p>
+      <p class="u-foot" id="u-foot">Per 100 km of road (right column), French municipalities stay at 1.91× German ones (6.9 vs 3.6); Geneva rises to #1 nationally (12.3).</p>
     </section>
   </div>
 
   <footer>
-    <span>Sources: OpenStreetMap via Overpass API (2026-12-11; 5,335 ways merged via shared nodes into 3,404 physical junctions + 282 mini-roundabouts), BFS (2021 communes, SPRGEB2016, STALAN2012), Wikidata.</span>
+    <span>Sources: OpenStreetMap via Overpass API (2026-12-11; 5,335 ways merged via shared nodes into 3,404 physical junctions + 282 mini-roundabouts), BFS (2021 communes, SPRGEB2016, STALAN2012, STL road network 81,857 km), Wikidata.</span>
     <span>Reivajar/roundabouts_v1</span>
   </footer>
 </div>
@@ -590,10 +591,16 @@
 (() => {
   const DS = window.SWISS_ROUNDABOUTS;
   const RAMP = ["#edeae2", "#e2cfba", "#d5a382", "#bf6e4f", "#963928", "#571b13"];
-  const BREAKS_100K = [20, 40, 60, 85, 115];
-  const BREAKS_KM2 = [4, 8, 15, 25, 45];
-  const LABELS_100K = ["< 20", "20–40", "40–60", "60–85", "85–115", "115+"];
-  const LABELS_KM2 = ["< 4", "4–8", "8–15", "15–25", "25–45", "45+"];
+  const BREAKS = {
+    per100k: [20, 40, 60, 85, 115],
+    per100km_road: [1.5, 3, 5, 7.5, 11],
+    per100km2: [4, 8, 15, 25, 45],
+  };
+  const LABELS = {
+    per100k: ["< 20", "20–40", "40–60", "60–85", "85–115", "115+"],
+    per100km_road: ["< 1.5", "1.5–3", "3–5", "5–7.5", "7.5–11", "11+"],
+    per100km2: ["< 4", "4–8", "8–15", "15–25", "25–45", "45+"],
+  };
 
   const P = {
     canvas: "#ffffff",
@@ -619,15 +626,26 @@
   const distById = {};
   DS.summary.districts.forEach(d => { distById[d.id] = d; });
 
+  const urlParams = new URLSearchParams(window.location.search);
+  const initMetric = ["per100k", "per100km_road", "per100km2"].includes(urlParams.get("metric"))
+    ? urlParams.get("metric")
+    : "per100k";
+
   const state = {
     geo: "districts",     // districts | cantons
-    metric: "per100k",    // per100k | per100km2
+    metric: initMetric,   // per100k | per100km_road | per100km2
     showBorder: true,
     showDots: false,
     includeMini: true,
     hoverCanton: null,
     hoverDistrict: null,
   };
+
+  if (initMetric !== "per100k") {
+    document.querySelectorAll("[data-metric]").forEach(b => {
+      b.classList.toggle("active", b.dataset.metric === initMetric);
+    });
+  }
 
   const NS = "http://www.w3.org/2000/svg";
   function el(tag, attrs = {}, text = null) {
@@ -638,6 +656,9 @@
   }
 
   function valOf(obj) {
+    if (state.metric === "per100km_road") {
+      return state.includeMini ? obj.per_100km_road : obj.std_per_100km_road;
+    }
     if (state.metric === "per100km2") {
       return state.includeMini ? obj.per_100km2 : obj.std_per_100km2;
     }
@@ -645,11 +666,14 @@
   }
 
   function langRate(obj) {
+    if (state.metric === "per100km_road") {
+      return state.includeMini ? obj.per_100km_road : obj.std_per_100km_road;
+    }
     return state.includeMini ? obj.per_100k : obj.std_per_100k;
   }
 
   function fillFor(val) {
-    const breaks = state.metric === "per100km2" ? BREAKS_KM2 : BREAKS_100K;
+    const breaks = BREAKS[state.metric];
     for (let i = 0; i < breaks.length; i++) {
       if (val < breaks[i]) return RAMP[i];
     }
@@ -666,21 +690,21 @@
       const d = distById[state.hoverDistrict];
       const cnt = state.includeMini ? d.total : d.std;
       const v100k = state.includeMini ? d.per_100k : d.std_per_100k;
-      const vkm2 = state.includeMini ? d.per_100km2 : d.std_per_100km2;
-      box.innerHTML = `<strong>${d.name} (${d.canton})</strong> &middot; ${LANG_FULL[d.lang]} &middot; ${cnt} &middot; ${v100k.toFixed(1)} / 100k &middot; ${vkm2.toFixed(1)} / 100 km&sup2;`;
+      const vroad = state.includeMini ? d.per_100km_road : d.std_per_100km_road;
+      box.innerHTML = `<strong>${d.name} (${d.canton})</strong> &middot; ${LANG_FULL[d.lang]} &middot; ${cnt} (${Math.round(d.road_km).toLocaleString()} km) &middot; ${v100k.toFixed(1)} / 100k &middot; ${vroad.toFixed(1)} / 100 km road`;
       return;
     }
     if (state.hoverCanton && cantonByCode[state.hoverCanton]) {
       const c = cantonByCode[state.hoverCanton];
       const cnt = state.includeMini ? c.total : c.std;
       const v100k = state.includeMini ? c.per_100k : c.std_per_100k;
-      const vkm2 = state.includeMini ? c.per_100km2 : c.std_per_100km2;
-      box.innerHTML = `<strong>${c.name} (${c.lang})</strong> &middot; ${cnt} &middot; ${v100k.toFixed(1)} / 100k &middot; ${vkm2.toFixed(1)} / 100 km&sup2;`;
+      const vroad = state.includeMini ? c.per_100km_road : c.std_per_100km_road;
+      box.innerHTML = `<strong>${c.name} (${c.lang})</strong> &middot; ${cnt} (${Math.round(c.road_km).toLocaleString()} km) &middot; ${v100k.toFixed(1)} / 100k &middot; ${vroad.toFixed(1)} / 100 km road`;
       return;
     }
     box.textContent = state.geo === "districts"
-      ? "Hover any of the 143 districts or 26 cantons"
-      : "Hover any canton to inspect";
+      ? "Hover a district or canton"
+      : "Hover a canton";
   }
 
   function syncFocus() {
@@ -810,10 +834,13 @@
     svg.appendChild(gLbls);
 
     // Legend ramp
-    const labels = state.metric === "per100km2" ? LABELS_KM2 : LABELS_100K;
-    document.getElementById("ramp-unit").textContent = state.metric === "per100km2"
-      ? "Per 100 km²"
-      : "Per 100k residents";
+    const labels = LABELS[state.metric];
+    const unitMap = {
+      per100k: "Per 100k residents",
+      per100km_road: "Per 100 km road",
+      per100km2: "Per 100 km²",
+    };
+    document.getElementById("ramp-unit").textContent = unitMap[state.metric];
     document.getElementById("ramp").innerHTML = RAMP.map(
       (col, i) => `<div class="ramp-cell"><i style="background:${col}"></i><span>${labels[i]}</span></div>`
     ).join("");
@@ -821,20 +848,22 @@
 
   function renderDarkBlock() {
     const bl = DS.summary.by_lang;
+    const isRoad = state.metric === "per100km_road";
     const fr = langRate(bl.FR), it = langRate(bl.IT), de = langRate(bl.DE);
     const frCnt = state.includeMini ? bl.FR.total : bl.FR.std;
     const itCnt = state.includeMini ? bl.IT.total : bl.IT.std;
     const deCnt = state.includeMini ? bl.DE.total : bl.DE.std;
     const ratio = (fr / de).toFixed(2);
 
+    const unitLbl = isRoad ? "per 100 km road" : "per 100k";
     document.getElementById("dark-kicker").textContent = state.includeMini
-      ? "National aggregate · per 100k"
-      : "National aggregate · standard only / 100k";
+      ? `National aggregate · ${unitLbl}`
+      : `National aggregate · standard only · ${unitLbl}`;
 
     const items = [
-      { num: fr.toFixed(1), name: "French", sub: `626 munis · ${frCnt.toLocaleString()}`, col: P.FR },
-      { num: it.toFixed(1), name: "Italian", sub: `126 munis · ${itCnt.toLocaleString()}`, col: P.IT },
-      { num: de.toFixed(1), name: "German", sub: `1,403 munis · ${deCnt.toLocaleString()}`, col: P.DE_light },
+      { num: fr.toFixed(1), name: "French", sub: isRoad ? `${Math.round(bl.FR.road_km).toLocaleString()} km · ${frCnt.toLocaleString()}` : `626 munis · ${frCnt.toLocaleString()}`, col: P.FR },
+      { num: it.toFixed(1), name: "Italian", sub: isRoad ? `${Math.round(bl.IT.road_km).toLocaleString()} km · ${itCnt.toLocaleString()}` : `126 munis · ${itCnt.toLocaleString()}`, col: P.IT },
+      { num: de.toFixed(1), name: "German", sub: isRoad ? `${Math.round(bl.DE.road_km).toLocaleString()} km · ${deCnt.toLocaleString()}` : `1,403 munis · ${deCnt.toLocaleString()}`, col: P.DE_light },
     ];
     document.getElementById("pulls").innerHTML = items.map(it => `
       <div>
@@ -845,21 +874,25 @@
       </div>
     `).join("");
 
-    document.getElementById("ratio-line").textContent =
-      `French municipalities average ${ratio}× the German rate across urban, intermediate, and rural tiers alike.`;
+    document.getElementById("ratio-line").textContent = isRoad
+      ? `Controlling for road network length keeps French roads at ${ratio}× the German rate across urban, intermediate, and rural tiers.`
+      : `French municipalities average ${ratio}× the German rate across urban, intermediate, and rural tiers alike.`;
+    document.getElementById("dark-subcopy").textContent = isRoad
+      ? `Geneva jumps to #1 nationally (${(state.includeMini ? cantonByCode.GE.per_100km_road : cantonByCode.GE.std_per_100km_road).toFixed(1)} per 100 km), while alpine cantons (GR 2.1, JU 5.6) cool down. Romansh: 0.3 per 100 km.`
+      : "Inside bilingual cantons under one road office, both language halves converge on cantonal engineering norms. Romansh municipalities (17): 12.7 per 100k.";
   }
 
   function renderBilingual() {
     const svg = document.getElementById("bi-svg");
     svg.innerHTML = "";
-    const bx0 = 78, bw = 264, maxV = 142;
+    const isRoad = state.metric === "per100km_road";
+    const bx0 = 78, bw = 264, maxV = isRoad ? 10.5 : 142;
     const xPos = v => bx0 + (v / maxV) * bw;
     const bandTop = 22, bandBot = 186;
 
     const deAvg = langRate(DS.summary.by_lang.DE);
     const frAvg = langRate(DS.summary.by_lang.FR);
 
-    // Subtle tonal reference band (DE avg to FR avg) — zero dashed gridlines
     svg.appendChild(el("rect", {
       x: xPos(deAvg), y: bandTop, width: xPos(frAvg) - xPos(deAvg), height: bandBot - bandTop,
       fill: P.slabAlt
@@ -892,7 +925,9 @@
 
     // Adjacent Jura reference row
     const jura = cantonByCode.JU;
-    const jVal = state.includeMini ? jura.per_100k : jura.std_per_100k;
+    const jVal = isRoad
+      ? (state.includeMini ? jura.per_100km_road : jura.std_per_100km_road)
+      : (state.includeMini ? jura.per_100k : jura.std_per_100k);
     const jy = bandTop + 26 + 3 * 40 + 6;
     svg.appendChild(el("text", { x: bx0 - 10, y: jy + 4, "text-anchor": "end", "font-size": 11, fill: P.muted }, "Jura (adj.)"));
     svg.appendChild(el("rect", { x: xPos(0), y: jy - 1.5, width: xPos(jVal) - xPos(0), height: 3, fill: "#dbd6ca" }));
@@ -901,13 +936,18 @@
   }
 
   function renderCantons() {
-    const isArea = state.metric === "per100km2";
-    document.getElementById("canton-kicker").textContent = isArea
-      ? "All 26 cantons · per 100 km²"
-      : "All 26 cantons · per 100k residents";
-    document.getElementById("canton-note").textContent = isArea
-      ? "Dense urban cantons (Geneva 77.2, Basel-Stadt 65.0) move to the top by land area"
-      : "Top 6 are majority French or Italian; dense tram cities (ZH, BS, GE) rank lower per capita";
+    const kickerMap = {
+      per100k: "All 26 cantons · per 100k residents",
+      per100km_road: "All 26 cantons · per 100 km road network",
+      per100km2: "All 26 cantons · per 100 km²",
+    };
+    const noteMap = {
+      per100k: "Top 6 are majority French or Italian; dense tram cities (ZH, BS, GE) rank lower per capita",
+      per100km_road: "Geneva (12.3) leads Switzerland at 3.1× Zurich (3.9) and 2.2× Basel-Stadt (5.7); rural Jura drops to #8",
+      per100km2: "Dense urban cantons (Geneva 77.2, Basel-Stadt 65.0) move to the top by land area",
+    };
+    document.getElementById("canton-kicker").textContent = kickerMap[state.metric];
+    document.getElementById("canton-note").textContent = noteMap[state.metric];
 
     const sorted = [...DS.summary.cantons].sort((a, b) => valOf(b) - valOf(a));
     const maxV = Math.max(...sorted.map(valOf), 1);
@@ -946,31 +986,47 @@
   function renderUrbanMatrix() {
     const u = DS.summary.by_urban_lang;
     const bl = DS.summary.by_lang;
+    const isRoad = state.metric === "per100km_road";
+    document.getElementById("u-kicker").textContent = isRoad
+      ? "Urbanization · per 100 km road"
+      : "Urbanization · per 100k & road";
+    document.getElementById("u-foot").textContent = isRoad
+      ? "Within every urbanization tier, French roads carry roughly 2× as many roundabouts per 100 km as German roads (13.5 vs 6.4 urban; 2.6 vs 1.2 rural)."
+      : "Per 100 km of road (right column), French municipalities remain at 1.91× German ones (6.9 vs 3.6); Geneva rises to #1 nationally (12.3).";
+
     const getU = (tier, code) => {
       const obj = u[`${tier}|${code}`];
-      return obj ? (state.includeMini ? obj.per_100k : obj.std_per_100k).toFixed(1) : "n/a";
+      if (!obj) return "n/a";
+      return langRate(obj).toFixed(1);
     };
     const cells = [
       `<div class="u-h">Language</div>`,
       `<div class="u-h">Urban</div>`,
       `<div class="u-h">Interm.</div>`,
       `<div class="u-h">Rural</div>`,
-      `<div class="u-h">/100 km²</div>`,
+      `<div class="u-h">${isRoad ? "/100k" : "/100 km"}</div>`,
     ];
     for (const code of ["FR", "IT", "DE"]) {
       const row = bl[code];
-      const cnt = state.includeMini ? row.total : row.std;
-      const areaR = row.area_km2 ? (cnt / row.area_km2 * 100) : 0;
+      const altV = isRoad
+        ? (state.includeMini ? row.per_100k : row.std_per_100k)
+        : (state.includeMini ? row.per_100km_road : row.std_per_100km_road);
       cells.push(`<div class="u-lang"><i class="u-sq" style="background:${P[code]}"></i>${LANG_FULL[code]}</div>`);
       cells.push(`<div class="u-v strong">${getU("Urban", code)}</div>`);
       cells.push(`<div class="u-v">${getU("Intermediate", code)}</div>`);
       cells.push(`<div class="u-v">${getU("Rural", code)}</div>`);
-      cells.push(`<div class="u-v quiet">${areaR.toFixed(1)}</div>`);
+      cells.push(`<div class="u-v quiet">${altV.toFixed(1)}</div>`);
     }
     document.getElementById("u-matrix").innerHTML = cells.join("");
   }
 
   function renderAll() {
+    const deckMap = {
+      per100k: "Roundabouts per 100,000 residents across 143 Swiss districts (3,686 physical junctions from OpenStreetMap). High density spans both sides of the language border inside Fribourg and Valais, while dropping sharply at the boundary of Bern.",
+      per100km_road: "Roundabouts per 100 km of non-motorway road across 143 Swiss districts (3,686 OSM junctions / 81,857 km official BFS STL roads). Normalizing by road length moves Geneva (#1, 12.3) and Ouest lausannois (20.6) to the top while preserving a 1.91× French-over-German gap.",
+      per100km2: "Roundabouts per 100 km² of land area across 143 Swiss districts. By areal density, compact urban cantons (Geneva 77.2, Basel-Stadt 65.0) lead Switzerland and urban German municipalities (25.7) nearly match urban French ones (27.9).",
+    };
+    document.getElementById("deck").textContent = deckMap[state.metric];
     renderMap();
     renderDarkBlock();
     renderBilingual();
