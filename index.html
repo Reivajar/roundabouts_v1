@@ -116,19 +116,17 @@
   /* Quiet typographic controls — zero borders, zero pill shapes */
   .map-head {
     display: flex;
-    justify-content: space-between;
-    align-items: baseline;
-    gap: 16px;
-    flex-wrap: wrap;
-    margin-bottom: 8px;
+    flex-direction: column;
+    gap: 6px;
+    margin-bottom: 10px;
   }
 
   .ctrl-bar {
     display: flex;
     flex-wrap: wrap;
     align-items: center;
-    gap: 14px;
-    font-size: 11px;
+    gap: 16px;
+    font-size: 11.5px;
   }
 
   .ctrl-group {
@@ -185,8 +183,11 @@
   .readout {
     font-size: 11.5px;
     color: var(--muted);
-    min-height: 18px;
-    text-align: right;
+    height: 18px;
+    line-height: 18px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
   }
 
   .readout strong {
